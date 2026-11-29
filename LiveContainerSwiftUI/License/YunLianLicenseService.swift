@@ -119,7 +119,9 @@ final class YunLianLicenseService: ObservableObject {
         do { map = try await fetchList(force: true) }
         catch { map = nil }
 
-        let ownTag = YunLianLicense.machineTag(YunLianLicense.machineCode())
+        let mc = YunLianLicense.machineCode()
+        guard !mc.isEmpty else { return (false, "no_machine") }
+        let ownTag = YunLianLicense.machineTag(mc)
         let r = decide(code: code, ownTag: ownTag, map: map, strict: Self.strictList)
         if r.ok {
             UserDefaults.standard.set(code, forKey: "yunlian.license.code")
@@ -162,7 +164,12 @@ final class YunLianLicenseService: ObservableObject {
             return
         }
 
-        let ownTag = YunLianLicense.machineTag(YunLianLicense.machineCode())
+        let mc = YunLianLicense.machineCode()
+        guard !mc.isEmpty else {
+            state = .needsActivation(reason: "no_machine")
+            return
+        }
+        let ownTag = YunLianLicense.machineTag(mc)
 
         var map: [String: Bool]?
         var sigBad = false
