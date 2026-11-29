@@ -373,6 +373,7 @@ struct LCSettingsView: View {
                     }
                 }
             }
+            .lcJadePage()
             .navigationBarTitle("lc.tabView.settings".loc)
             .alert("lc.common.error".loc, isPresented: $errorShow){
             } message: {
