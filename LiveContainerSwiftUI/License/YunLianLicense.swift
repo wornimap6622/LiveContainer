@@ -145,47 +145,67 @@ enum YunLianLicense {
         return DecodeResult(ok: true, reason: "ok", mtag: tag)
     }
 
-    // MARK: - Keychain 机器特征码（重装不变）
+    // MARK: - APFS 卷 UUID 机器特征码（抹机不变，DFU 恢复才变）
+    //
+    //  种子来源改为设备文件系统卷的 UUID：
+    //    getattrlist(path, ATTR_VOL_INFO | ATTR_VOL_UUID)
+    //  抹掉所有内容和设置只清数据卷，容器 UUID 不变；DFU/OTA 重装才变。
+    //  读不到时不伪造、不落 Keychain，直接返回 nil 由界面提示重开。
 
-    private static let kcService = "com.kdt.livecontainer.license"
-    private static let kcAccount = "yunlian.machine.id"
+    private static var _volUUID: String?
+    private static var _volUUIDResolved = false
 
-    /// 稳定的机器特征码：优先 Keychain，没有则生成一个 UUID 存入 Keychain
-    static func machineId() -> String {
-        // 读取
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: kcService,
-            kSecAttrAccount as String: kcAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecSuccess, let data = result as? Data, let s = String(data: data, encoding: .utf8), !s.isEmpty {
-            return s
+    /// 读取某路径所在 APFS 卷的 UUID，返回 32 位十六进制大写（无连字符）
+    private static func readVolumeUUID(_ path: String) -> String? {
+        var al = attrlist()
+        al.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        // attrlist_volattr 是 4 字节位域结构，用 UInt32 视图写入，避免 Swift 位域构造限制
+        withUnsafeMutablePointer(to: &al.volattr) { p in
+            p.withMemoryRebound(to: UInt32.self, capacity: 1) { u in
+                u.pointee = UInt32(ATTR_VOL_INFO) | UInt32(ATTR_VOL_UUID)
+            }
         }
-        // 生成新 ID
-        let newId = UUID().uuidString
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: kcService,
-            kSecAttrAccount as String: kcAccount,
-            kSecValueData as String: Data(newId.utf8),
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-        SecItemDelete(query as CFDictionary)
-        SecItemAdd(attrs as CFDictionary, nil)
-        return newId
+        var buf = [UInt8](repeating: 0, count: 32)
+        let rc = buf.withUnsafeMutableBytes { raw -> Int32 in
+            getattrlist(path, &al, raw.baseAddress, raw.count, 0)
+        }
+        guard rc == 0 else { return nil }
+        let len = buf.withUnsafeBytes { $0.load(as: UInt32.self) }
+        guard len >= 20 else { return nil }
+        let hex = (4..<20).map { String(format: "%02X", buf[$0]) }.joined()
+        return hex.count == 32 ? hex : nil
     }
 
-    /// 展示用机器码：SHA256("show::" + machineId) 前 16 位，XXXX-XXXX-XXXX-XXXX
+    /// 稳定的机器种子：APFS 卷 UUID。失败返回 nil
+    static func machineId() -> String? {
+        if _volUUIDResolved { return _volUUID }
+        _volUUIDResolved = true
+        for p in ["/", "/private/var", NSHomeDirectory()] {
+            if let u = readVolumeUUID(p) {
+                _volUUID = u
+                NSLog("[YunLian] volUUID(%@) = %@", p, u)
+                return u
+            }
+        }
+        NSLog("[YunLian] volUUID read FAILED on all candidate paths")
+        _volUUID = nil
+        return nil
+    }
+
+    /// 清缓存，供界面「重试」调用
+    static func resetMachineCodeCache() {
+        _volUUID = nil
+        _volUUIDResolved = false
+        _cachedMachineCode = nil
+    }
+
+    /// 展示用特征码：卷 UUID 前 16 位，XXXX-XXXX-XXXX-XXXX；读取失败返回空串
     private static var _cachedMachineCode: String?
 
     static func machineCode() -> String {
         if let c = _cachedMachineCode { return c }
-        let hex = SHA256.hash(data: Data(("show::" + machineId()).utf8))
-            .map { String(format: "%02x", $0) }.joined().prefix(16).uppercased()
+        guard let v = machineId(), v.count >= 16 else { return "" }
+        let hex = String(v.prefix(16))
         var s = ""
         for (i, ch) in hex.enumerated() {
             if i > 0 && i % 4 == 0 { s += "-" }
@@ -205,7 +225,13 @@ enum YunLianLicense {
             guardSelfDestruct(reason: "no_license")
             return false
         }
-        let ownTag = machineTag(machineCode())
+        // 特征码读取失败时不放行，但也不下毒（避免临时读不到就把授权烧掉）
+        let mc = machineCode()
+        guard !mc.isEmpty else {
+            NSLog("[YunLian] guard: machineCode empty, skip launch")
+            return false
+        }
+        let ownTag = machineTag(mc)
         let d = decodeCode(code)
         guard d.ok, let mtag = d.mtag, mtag == ownTag else {
             guardSelfDestruct(reason: "bad_code")
