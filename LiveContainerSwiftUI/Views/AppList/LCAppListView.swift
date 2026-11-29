@@ -220,6 +220,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
 
             }
+            .background(LCPageBackground().ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -1389,4 +1390,52 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
 extension View {
     func apply<V: View>(@ViewBuilder _ block: (Self) -> V) -> V { block(self) }
+}
+
+// [云连] 玉质页面背景：白瓷底 + 顶部脂光 + 右下淡青玉晕（不用图片，纯渐变）
+struct LCPageBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.994, green: 0.999, blue: 0.996),
+                    Color(red: 0.971, green: 0.988, blue: 0.980),
+                    Color(red: 0.948, green: 0.975, blue: 0.963)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            RadialGradient(
+                colors: [Color.white.opacity(0.96), Color.white.opacity(0.0)],
+                center: UnitPoint(x: 0.22, y: 0.03),
+                startRadius: 0,
+                endRadius: 470
+            )
+            RadialGradient(
+                colors: [Color(red: 0.78, green: 0.89, blue: 0.85).opacity(0.40), Color.clear],
+                center: UnitPoint(x: 0.95, y: 0.93),
+                startRadius: 0,
+                endRadius: 580
+            )
+        }
+    }
+}
+
+// [云连] Form/List 类页面套玉质背景（iOS 16+ 先隐藏系统底色）
+struct LCJadePageStyle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .scrollContentBackground(.hidden)
+                .background(LCPageBackground().ignoresSafeArea())
+        } else {
+            content
+                .background(LCPageBackground().ignoresSafeArea())
+        }
+    }
+}
+
+extension View {
+    func lcJadePage() -> some View { modifier(LCJadePageStyle()) }
 }
