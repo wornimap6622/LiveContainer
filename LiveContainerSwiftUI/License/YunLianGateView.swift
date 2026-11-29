@@ -16,7 +16,7 @@ struct YunLianGateView: View {
             switch license.state {
             case .authorized:
                 LCTabView()
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(.light)
                     .tint(Color(red: 0.0, green: 0.941, blue: 1.0))
                     .environmentObject(DataManager.shared.model)
                     .environmentObject(LCAppSortManager.shared)
