@@ -39,11 +39,44 @@ final class LCAppBannerRootView: UIView {
         return map[machine] ?? ""
     }
 
+    // MARK: - 容器创建时间（按容器目录 birth time，缓存避免滚动时反复 stat）
+
+    private static var createdTextCache: [String: String] = [:]
+    private static let createdDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yy年M月d日HH:mm"
+        return f
+    }()
+
+    static func containerCreatedText(_ container: LCContainer?) -> String? {
+        guard let container else { return nil }
+        let key = container.folderName
+        if let cached = createdTextCache[key] {
+            return cached.isEmpty ? nil : cached
+        }
+        let path = container.containerURL.path
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
+            createdTextCache[key] = ""
+            return nil
+        }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let date = attrs[.creationDate] as? Date else {
+            createdTextCache[key] = ""
+            return nil
+        }
+        let s = createdDateFormatter.string(from: date)
+        createdTextCache[key] = s
+        return s
+    }
+
     let runControl = LCAppBannerRunControl()
 
     private let visualBackgroundView = UIView()
     private let iconImageView = UIImageView()
     private let nameLabel = UILabel()
+    private let createdLabel = UILabel()
     private let versionLabel = UILabel()
     private let remarkLabel = UILabel()
     private let containerLabel = UILabel()
@@ -93,6 +126,10 @@ final class LCAppBannerRootView: UIView {
         configureLabel(remarkLabel, font: .systemFont(ofSize: 10))
         configureLabel(containerLabel, font: .systemFont(ofSize: 8))
         configureLabel(modelLabel, font: .systemFont(ofSize: 8))
+        configureLabel(createdLabel, font: .systemFont(ofSize: 10, weight: .medium))
+        createdLabel.textAlignment = .right
+        createdLabel.setContentHuggingPriority(.required, for: .horizontal)
+        createdLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -108,6 +145,7 @@ final class LCAppBannerRootView: UIView {
         nameStack.addArrangedSubview(bit32Badge)
         nameStack.addArrangedSubview(lockBadge)
         nameStack.addArrangedSubview(nameSpacer)
+        nameStack.addArrangedSubview(createdLabel)
 
         detailStack.translatesAutoresizingMaskIntoConstraints = false
         detailStack.axis = .vertical
@@ -172,6 +210,14 @@ final class LCAppBannerRootView: UIView {
         iconImageView.image = icon
         nameLabel.text = model.displayName
         nameLabel.textColor = .label
+        if let created = Self.containerCreatedText(model.uiSelectedContainer) {
+            createdLabel.text = created
+            createdLabel.textColor = UIColor(red: 0.22, green: 0.47, blue: 0.39, alpha: 1)
+            createdLabel.isHidden = false
+        } else {
+            createdLabel.text = nil
+            createdLabel.isHidden = true
+        }
         versionLabel.text = "\(model.version) - \(model.bundleIdentifier)"
         versionLabel.textColor = textColor
         remarkLabel.text = model.uiRemark
