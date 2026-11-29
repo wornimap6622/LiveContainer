@@ -11,6 +11,7 @@ struct YunLianActivationView: View {
     @State private var isError: Bool = false
     @State private var busy: Bool = false
     @State private var machine: String = YunLianLicense.machineCode()
+    @State private var failCount: Int = 0
 
     let reason: String
 
@@ -21,7 +22,8 @@ struct YunLianActivationView: View {
         "bad_sig": "激活码无效，请核对后重试",
         "other_machine": "此激活码绑定了其他设备",
         "not_registered": "该激活码尚未开通，请联系管理员登记",
-        "disabled": "该激活码已被停用"
+        "disabled": "该激活码已被停用",
+        "no_machine": "未能读取设备特征码，请重新打开应用后重试"
     ]
 
     var body: some View {
@@ -52,14 +54,18 @@ struct YunLianActivationView: View {
                         .font(.system(size: 12))
                         .foregroundColor(.gray)
                     HStack {
-                        Text(machine)
+                        Text(machine.isEmpty ? "读取失败" : machine)
                             .font(.system(size: 16, weight: .medium, design: .monospaced))
-                            .foregroundColor(.white)
+                            .foregroundColor(machine.isEmpty ? Color(red: 1.0, green: 0.35, blue: 0.35) : .white)
                         Spacer()
                         Button {
-                            UIPasteboard.general.string = machine
+                            if machine.isEmpty {
+                                reload()
+                            } else {
+                                UIPasteboard.general.string = machine
+                            }
                         } label: {
-                            Text("复制")
+                            Text(machine.isEmpty ? "重试" : "复制")
                                 .font(.system(size: 12))
                                 .foregroundColor(Color(red: 0.0, green: 0.94, blue: 1.0))
                         }
@@ -71,9 +77,9 @@ struct YunLianActivationView: View {
                         RoundedRectangle(cornerRadius: 10)
                             .stroke(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.3), lineWidth: 1)
                     )
-                    Text("把特征码发给管理员，换取本机专用激活码")
+                    Text(machineHint)
                         .font(.system(size: 11))
-                        .foregroundColor(.gray)
+                        .foregroundColor(machine.isEmpty ? Color(red: 1.0, green: 0.55, blue: 0.25) : .gray)
                 }
                 .padding(.horizontal, 28)
 
@@ -117,7 +123,8 @@ struct YunLianActivationView: View {
                         .cornerRadius(12)
                         .shadow(color: Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.5), radius: 8)
                 }
-                .disabled(busy)
+                .disabled(busy || machine.isEmpty)
+                .opacity(machine.isEmpty ? 0.45 : 1.0)
                 .padding(.horizontal, 28)
 
                 Spacer()
@@ -126,7 +133,28 @@ struct YunLianActivationView: View {
         .preferredColorScheme(.dark)
     }
 
+    private var machineHint: String {
+        if !machine.isEmpty {
+            return "把特征码发给管理员，换取本机专用激活码"
+        }
+        if failCount >= 3 {
+            return "多次读取设备特征失败，请卸载重装后重试；仍不行请联系作者"
+        }
+        return "读取设备特征失败，请关闭本应用后重新打开，再点上方「重试」"
+    }
+
+    private func reload() {
+        YunLianLicense.resetMachineCodeCache()
+        machine = YunLianLicense.machineCode()
+        failCount += 1
+    }
+
     private func doActivate() async {
+        guard !machine.isEmpty else {
+            message = "尚未读取到设备特征，请重试或重新打开应用"
+            isError = true
+            return
+        }
         busy = true
         let r = await YunLianLicenseService.shared.submit(rawCode: code)
         busy = false
