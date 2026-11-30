@@ -41,10 +41,10 @@ struct YunLianActivationView: View {
                 VStack(spacing: 6) {
                     Text("云连")
                         .font(.system(size: 34, weight: .bold))
-                        .foregroundColor(Color(red: 0.0, green: 0.94, blue: 1.0))
+                        .foregroundColor(Color(red: 1.0, green: 0.9, blue: 0.0))
                     Text("授权激活")
                         .font(.system(size: 15))
-                        .foregroundColor(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.7))
+                        .foregroundColor(Color(red: 1.0, green: 0.9, blue: 0.0).opacity(0.7))
                 }
                 .padding(.top, 40)
 
@@ -67,7 +67,7 @@ struct YunLianActivationView: View {
                         } label: {
                             Text(machine.isEmpty ? "重试" : "复制")
                                 .font(.system(size: 12))
-                                .foregroundColor(Color(red: 0.0, green: 0.94, blue: 1.0))
+                                .foregroundColor(Color(red: 1.0, green: 0.9, blue: 0.0))
                         }
                     }
                     .padding(12)
@@ -75,7 +75,7 @@ struct YunLianActivationView: View {
                     .cornerRadius(10)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.3), lineWidth: 1)
+                            .stroke(Color(red: 1.0, green: 0.9, blue: 0.0).opacity(0.3), lineWidth: 1)
                     )
                     Text(machineHint)
                         .font(.system(size: 11))
@@ -97,7 +97,7 @@ struct YunLianActivationView: View {
                         .cornerRadius(10)
                         .overlay(
                             RoundedRectangle(cornerRadius: 10)
-                                .stroke(Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.3), lineWidth: 1)
+                                .stroke(Color(red: 1.0, green: 0.9, blue: 0.0).opacity(0.3), lineWidth: 1)
                         )
                         .foregroundColor(.white)
                 }
@@ -119,9 +119,9 @@ struct YunLianActivationView: View {
                         .foregroundColor(.black)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(Color(red: 0.0, green: 0.94, blue: 1.0))
+                        .background(Color(red: 1.0, green: 0.9, blue: 0.0))
                         .cornerRadius(12)
-                        .shadow(color: Color(red: 0.0, green: 0.94, blue: 1.0).opacity(0.5), radius: 8)
+                        .shadow(color: Color(red: 1.0, green: 0.9, blue: 0.0).opacity(0.5), radius: 8)
                 }
                 .disabled(busy || machine.isEmpty)
                 .opacity(machine.isEmpty ? 0.45 : 1.0)
