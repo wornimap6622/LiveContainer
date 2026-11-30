@@ -152,12 +152,20 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
 
         // 2. Main Section
         var sectionChildren: [UIMenuElement] = []
-        if !model.uiIsShared, model.uiSelectedContainer != nil {
+        if !model.uiIsShared, let container = model.uiSelectedContainer {
             sectionChildren.append(UIAction(
                 title: "lc.appBanner.openDataFolder".loc,
                 image: UIImage(systemName: "folder")
             ) { [weak self] _ in
                 self?.openDataFolder()
+            })
+            // 云连 1.4：把当前容器的核心账号数据打成 zip，电脑可直接解压，
+            // 换机时把解出来的目录覆盖到新容器即可。
+            sectionChildren.append(UIAction(
+                title: "保存当前账号数据",
+                image: UIImage(systemName: "shippingbox")
+            ) { [weak self] _ in
+                self?.exportAccountData(container: container)
             })
         }
 
@@ -241,6 +249,57 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
             return
         }
         UIApplication.shared.open(url)
+    }
+
+    // MARK: - 账号数据导出（云连 1.4）
+    // 只打这一个容器的核心账号数据（Preferences / Cookies / MMKV / Application Support /
+    // Documents），不是整个云连目录。zip 存到「文件 App/我的 iPhone/云连/账号备份/」，
+    // Windows 与 macOS 双击即可解压；换机时把解出的目录覆盖到新容器同名位置。
+    private func exportAccountData(container: LCContainer) {
+        let model = configuration.model
+        let srcDir = LCPath.dataPath.appendingPathComponent(container.folderName)
+        guard FileManager.default.fileExists(atPath: srcDir.path) else {
+            showError("找不到这个容器的数据目录")
+            return
+        }
+        let outDir = LCPath.docPath.appendingPathComponent("账号备份")
+        do {
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        } catch {
+            showError("无法创建备份目录：\(error.localizedDescription)")
+            return
+        }
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyyMMdd-HHmmss"
+        let rawName: String = model.appInfo.displayName() ?? configuration.model.displayName
+        let appName = rawName.replacingOccurrences(of: "/", with: "_")
+        let cName = container.name.replacingOccurrences(of: "/", with: "_")
+        let zipURL = outDir.appendingPathComponent("\(appName)-\(cName)-\(df.string(from: Date())).zip")
+
+        let r = LCZipCoreAccountData(srcDir.path, zipURL.path)
+        guard r == 0 else {
+            showError(r == 2 ? "找不到容器目录" : "打包失败（错误码 \(r)）")
+            return
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: zipURL.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+
+        let sheet = UIAlertController(
+            title: "账号数据已保存",
+            message: "\(zipURL.lastPathComponent)\n\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))\n\n位置：文件 App → 我的 iPhone → 云连 → 账号备份",
+            preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "分享 / 存到文件", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let ac = UIActivityViewController(activityItems: [zipURL], applicationActivities: nil)
+            ac.popoverPresentationController?.sourceView = self.view
+            self.present(ac, animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: "好", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = view
+        }
+        present(sheet, animated: true)
     }
 
     private func uninstall() async {
