@@ -109,3 +109,121 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
     
     return 0;
 }
+
+// ============================================================
+// 云连 1.4：核心账号数据导出（zip）
+// ============================================================
+// 探探的登录态/账号数据在容器根下这几处：
+//   Library/Preferences/*.plist      NSUserDefaults（含登录相关键）
+//   Library/Cookies/*.binarycookies  Cookie
+//   Library/Application Support/*    部分 SDK 落盘
+//   Library/Caches/*mmkv*            探探 MMKV（mmuid、token 缓存）
+//   Documents/*.plist|json|db        业务侧账号文件
+// 媒体与缓存全部跳过，否则一个容器几百 MB，导出来也没法用。
+
+static BOOL LCIsMediaFile(NSString *path) {
+    static NSSet *exts = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        exts = [NSSet setWithArray:@[@"jpg",@"jpeg",@"png",@"gif",@"webp",@"heic",@"heif",
+                                     @"mp4",@"mov",@"m4v",@"avi",@"mkv",
+                                     @"amr",@"m4a",@"caf",@"mp3",@"aac",@"wav",@"ogg"]];
+    });
+    return [exts containsObject:path.pathExtension.lowercaseString];
+}
+
+static int LCZipAddEntry(struct archive *a, NSString *full, NSString *rel) {
+    NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:full error:nil];
+    if (!attr) return 0;
+    BOOL isDir = [attr[NSFileType] isEqual:NSFileTypeDirectory];
+    unsigned long long size = [attr[NSFileSize] unsignedLongLongValue];
+    if (!isDir) {
+        if (size > 20ULL * 1024 * 1024) return 0;   // 单文件 >20MB 不收
+        if (LCIsMediaFile(full)) return 0;          // 图片/音视频不收
+    }
+    struct archive_entry *e = archive_entry_new();
+    if (!e) return 0;
+    archive_entry_set_pathname(e, rel.fileSystemRepresentation);
+    NSDate *m = attr[NSFileModificationDate] ?: [NSDate date];
+    archive_entry_set_mtime(e, (time_t)m.timeIntervalSince1970, 0);
+    if (isDir) {
+        archive_entry_set_filetype(e, AE_IFDIR);
+        archive_entry_set_perm(e, 0755);
+        archive_entry_set_size(e, 0);
+    } else {
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_perm(e, 0644);
+        archive_entry_set_size(e, (la_int64_t)size);
+    }
+    int r = archive_write_header(a, e);
+    if (r == ARCHIVE_OK && !isDir) {
+        FILE *f = fopen(full.fileSystemRepresentation, "rb");
+        if (f) {
+            char buf[65536];
+            size_t n = 0;
+            while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+                if (archive_write_data(a, buf, n) < 0) break;
+            }
+            fclose(f);
+        }
+    }
+    archive_entry_free(e);
+    return 1;
+}
+
+static void LCZipAddTree(struct archive *a, NSString *root, NSString *relRoot) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:root isDirectory:&isDir]) return;
+    if (!isDir) { LCZipAddEntry(a, root, relRoot); return; }
+    LCZipAddEntry(a, root, relRoot);
+    NSDirectoryEnumerator *en = [fm enumeratorAtPath:root];
+    for (NSString *sub in en) {
+        // guest 容器里的 Data/Applications 是 LiveContainer 自己的东西，不属于账号数据
+        if ([sub isEqualToString:@"Data"] || [sub isEqualToString:@"Applications"]) {
+            [en skipDescendants];
+            continue;
+        }
+        NSString *full = [root stringByAppendingPathComponent:sub];
+        NSString *rel = [relRoot stringByAppendingPathComponent:sub];
+        LCZipAddEntry(a, full, rel);
+    }
+}
+
+int LCZipCoreAccountData(NSString *containerDir, NSString *zipPath) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:containerDir]) return 2;
+
+    struct archive *a = archive_write_new();
+    if (!a) return 3;
+    archive_write_set_format_zip(a);
+    archive_write_set_options(a, "zip:compression=deflate");
+    if (archive_write_open_filename(a, zipPath.fileSystemRepresentation) != ARCHIVE_OK) {
+        archive_write_free(a);
+        return 3;
+    }
+
+    NSArray<NSString *> *trees = @[@"Library/Preferences",
+                                   @"Library/Cookies",
+                                   @"Library/Application Support",
+                                   @"Documents"];
+    for (NSString *t in trees) {
+        LCZipAddTree(a, [containerDir stringByAppendingPathComponent:t], t);
+    }
+
+    // MMKV：探探把账号缓存放在 Caches 下（mmkv / *.mmkv 两种形态都收）
+    NSString *caches = [containerDir stringByAppendingPathComponent:@"Library/Caches"];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:caches error:nil]) {
+        if ([name.lowercaseString containsString:@"mmkv"]) {
+            LCZipAddTree(a, [caches stringByAppendingPathComponent:name],
+                         [@"Library/Caches" stringByAppendingPathComponent:name]);
+        }
+    }
+
+    NSString *info = [containerDir stringByAppendingPathComponent:@"LCContainerInfo.plist"];
+    if ([fm fileExistsAtPath:info]) LCZipAddEntry(a, info, @"LCContainerInfo.plist");
+
+    archive_write_close(a);
+    archive_write_free(a);
+    return 0;
+}
