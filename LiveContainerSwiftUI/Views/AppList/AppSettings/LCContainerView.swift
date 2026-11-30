@@ -579,6 +579,7 @@ struct LCLongPressMap: UIViewRepresentable {
         let mv = MKMapView()
         mv.delegate = context.coordinator
         mv.setRegion(region, animated: false)
+        context.coordinator.lastSet = region
         let lp = UILongPressGestureRecognizer(target: context.coordinator,
                                               action: #selector(Coordinator.onLongPress(_:)))
         mv.addGestureRecognizer(lp)
@@ -586,26 +587,57 @@ struct LCLongPressMap: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: MKMapView, context: Context) {
-        if uiView.region.center.latitude != region.center.latitude ||
-            uiView.region.center.longitude != region.center.longitude {
+        let c = context.coordinator
+        // 只在"外部主动改了 region"（搜索选中/初始）时移动地图。
+        // 原来这里无条件比对 uiView.region 与 region，用户手动拖动地图后，
+        // 任何一次 SwiftUI 刷新都会把画面拽回 region 记录的旧中心 —— 就是那个"一两秒回弹"。
+        // 现在用 lastSet 记录"上一次设置的中心"：只有 region 与 lastSet 不同才说明是外部改的。
+        if !Self.coordNear(region.center, c.lastSet.center) {
+            c.lastSet = region
+            c.suppressCallback = true
             uiView.setRegion(region, animated: true)
         }
-        uiView.removeAnnotations(uiView.annotations)
-        let a = MKPointAnnotation()
-        a.coordinate = pin
-        uiView.addAnnotation(a)
+        if !Self.coordNear(c.lastPin, pin) {
+            c.lastPin = pin
+            uiView.removeAnnotations(uiView.annotations)
+            let a = MKPointAnnotation()
+            a.coordinate = pin
+            uiView.addAnnotation(a)
+        }
+    }
+
+    static func coordNear(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Bool {
+        return fabs(a.latitude - b.latitude) < 1e-7 && fabs(a.longitude - b.longitude) < 1e-7
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: LCLongPressMap
-        init(_ p: LCLongPressMap) { parent = p }
+        var lastSet: MKCoordinateRegion
+        var lastPin: CLLocationCoordinate2D
+        var suppressCallback = false
+
+        init(_ p: LCLongPressMap) {
+            parent = p
+            lastSet = p.region
+            lastPin = p.pin
+        }
 
         @objc func onLongPress(_ g: UILongPressGestureRecognizer) {
             guard g.state == .began, let mv = g.view as? MKMapView else { return }
             let pt = g.location(in: mv)
             parent.pin = mv.convert(pt, toCoordinateFrom: mv)
+        }
+
+        // 用户拖动/缩放结束后，把地图真实中心同步回 region。
+        // 这样 SwiftUI 的状态与画面一致，下一次 updateUIView 不会认为"需要纠正"。
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            if suppressCallback { suppressCallback = false; return }
+            lastSet = mapView.region
+            if !LCLongPressMap.coordNear(parent.region.center, mapView.region.center) {
+                parent.region = mapView.region
+            }
         }
     }
 }
