@@ -111,15 +111,17 @@ int extract(NSString* fileToExtract, NSString* extractionPath, NSProgress* progr
 }
 
 // ============================================================
-// 云连 1.4：核心账号数据导出（zip）
+// 云连 1.5：核心账号数据导出（zip）
 // ============================================================
 // 探探的登录态/账号数据在容器根下这几处：
 //   Library/Preferences/*.plist      NSUserDefaults（含登录相关键）
 //   Library/Cookies/*.binarycookies  Cookie
 //   Library/Application Support/*    部分 SDK 落盘
 //   Library/Caches/*mmkv*            探探 MMKV（mmuid、token 缓存）
-//   Documents/*.plist|json|db        业务侧账号文件
-// 媒体与缓存全部跳过，否则一个容器几百 MB，导出来也没法用。
+//   Documents/mmkv                   Documents 下的 MMKV 目录
+//   Documents/moment.extra.*         业务侧动态数据
+//   Documents/txt_statistics.db      统计库
+// Documents 只按上面的白名单收；媒体、缓存、LCContainerInfo.plist、插件落盘文件全部跳过。
 
 static BOOL LCIsMediaFile(NSString *path) {
     static NSSet *exts = nil;
@@ -132,9 +134,20 @@ static BOOL LCIsMediaFile(NSString *path) {
     return [exts containsObject:path.pathExtension.lowercaseString];
 }
 
+// 插件自己落的东西一律不进包：XHSpoof 早期版本的 .xh_* 标记文件、
+// 任何 xh_ 前缀的调试产物。换机导入时把这些带过去只会让新设备也带着痕迹。
+static BOOL LCIsPluginFile(NSString *path) {
+    NSString *name = path.lastPathComponent.lowercaseString;
+    if ([name containsString:@".xh_"]) return YES;
+    if ([name hasPrefix:@"xh_"]) return YES;
+    if ([name containsString:@"xhspoof"]) return YES;
+    return NO;
+}
+
 static int LCZipAddEntry(struct archive *a, NSString *full, NSString *rel) {
     NSDictionary *attr = [[NSFileManager defaultManager] attributesOfItemAtPath:full error:nil];
     if (!attr) return 0;
+    if (LCIsPluginFile(full)) return 0;
     BOOL isDir = [attr[NSFileType] isEqual:NSFileTypeDirectory];
     unsigned long long size = [attr[NSFileSize] unsignedLongLongValue];
     if (!isDir) {
@@ -190,6 +203,32 @@ static void LCZipAddTree(struct archive *a, NSString *root, NSString *relRoot) {
     }
 }
 
+// Documents 只白名单三样，其余全丢：
+//   mmkv               探探 MMKV 落盘的默认目录（也兼容同名文件 / *.mmkv）
+//   moment.extra.*     探探的动态/本地业务数据
+//   txt_statistics.db  统计库
+// 之前是整个 Documents 全打，几百 MB 的图片缓存也塞进去了，导出来的包装回去还容易带脏数据。
+static BOOL LCIsWantedDocItem(NSString *name) {
+    NSString *low = name.lowercaseString;
+    if ([low isEqualToString:@"mmkv"]) return YES;
+    if ([low hasSuffix:@".mmkv"]) return YES;
+    if ([low hasPrefix:@"moment.extra."]) return YES;
+    if ([low isEqualToString:@"txt_statistics.db"]) return YES;
+    return NO;
+}
+
+static void LCZipAddDocs(struct archive *a, NSString *docsRoot) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:docsRoot isDirectory:&isDir] || !isDir) return;
+    NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:docsRoot error:nil];
+    for (NSString *name in names) {
+        if (!LCIsWantedDocItem(name)) continue;
+        NSString *full = [docsRoot stringByAppendingPathComponent:name];
+        LCZipAddTree(a, full, [@"Documents" stringByAppendingPathComponent:name]);
+    }
+}
+
 int LCZipCoreAccountData(NSString *containerDir, NSString *zipPath) {
     NSFileManager *fm = [NSFileManager defaultManager];
     if (![fm fileExistsAtPath:containerDir]) return 2;
@@ -205,11 +244,13 @@ int LCZipCoreAccountData(NSString *containerDir, NSString *zipPath) {
 
     NSArray<NSString *> *trees = @[@"Library/Preferences",
                                    @"Library/Cookies",
-                                   @"Library/Application Support",
-                                   @"Documents"];
+                                   @"Library/Application Support"];
     for (NSString *t in trees) {
         LCZipAddTree(a, [containerDir stringByAppendingPathComponent:t], t);
     }
+
+    // Documents 走白名单，不再整目录打包
+    LCZipAddDocs(a, [containerDir stringByAppendingPathComponent:@"Documents"]);
 
     // MMKV：探探把账号缓存放在 Caches 下（mmkv / *.mmkv 两种形态都收）
     NSString *caches = [containerDir stringByAppendingPathComponent:@"Library/Caches"];
@@ -219,9 +260,6 @@ int LCZipCoreAccountData(NSString *containerDir, NSString *zipPath) {
                          [@"Library/Caches" stringByAppendingPathComponent:name]);
         }
     }
-
-    NSString *info = [containerDir stringByAppendingPathComponent:@"LCContainerInfo.plist"];
-    if ([fm fileExistsAtPath:info]) LCZipAddEntry(a, info, @"LCContainerInfo.plist");
 
     archive_write_close(a);
     archive_write_free(a);
