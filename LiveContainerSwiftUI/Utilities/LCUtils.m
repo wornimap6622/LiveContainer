@@ -450,7 +450,12 @@
 }
 
 + (NSString *)getVersionInfo {
-    return @"云连1.1版本";
+    // 以前这里写死 @"云连1.1版本"，每次打包改了 Info.plist 的版本号，界面还照样显示 1.1。
+    // 现在直接读包内版本，inject_release.py 写多少就显示多少，不用再手改这个字符串。
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    NSString *ver = info[@"CFBundleShortVersionString"];
+    if (ver.length == 0) ver = @"?";
+    return [NSString stringWithFormat:@"云连 %@ 版本", ver];
 }
 
 + (NSData*)bookmarkForURL:(NSURL*) url {
