@@ -17,7 +17,7 @@ struct YunLianGateView: View {
             case .authorized:
                 LCTabView()
                     .preferredColorScheme(.light)
-                    .tint(Color(red: 0.0, green: 0.941, blue: 1.0))
+                    .tint(Color(red: 1.0, green: 0.82, blue: 0.0))
                     .environmentObject(DataManager.shared.model)
                     .environmentObject(LCAppSortManager.shared)
             case .needsActivation(let reason):
@@ -31,7 +31,7 @@ struct YunLianGateView: View {
                     )
                     .ignoresSafeArea()
                     ProgressView()
-                        .tint(Color(red: 0.0, green: 0.941, blue: 1.0))
+                        .tint(Color(red: 1.0, green: 0.82, blue: 0.0))
                 }
             }
         }
