@@ -556,16 +556,36 @@ struct LCLocationPickerView: View {
 
     private func search() {
         searching = true
-        let req = MKLocalSearch.Request()
-        req.naturalLanguageQuery = query
-        req.region = region
-        MKLocalSearch(request: req).start { resp, _ in
-            searching = false
-            results = resp?.mapItems ?? []
-            if let first = results.first {
-                let c = first.placemark.coordinate
-                region = MKCoordinateRegion(center: c,
-                    span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03))
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { searching = false; return }
+
+        // 先地理编码：把「泰国 / 曼谷 / 巴黎」这类国家·地区·城市名直接解析成坐标，
+        // 避免 MKLocalSearch 被当前视野 region 带偏、命中国内同名餐厅。
+        CLGeocoder().geocodeAddressString(q) { [self] placemarks, geErr in
+            if let p = placemarks?.first, let c = p.location?.coordinate {
+                // 国家/地区/城市级别：放大到行政区级别视野
+                let isAdmin = p.administrativeArea != nil || p.country != nil || p.locality != nil
+                let span = isAdmin
+                    ? MKCoordinateSpan(latitudeDelta: 8.0, longitudeDelta: 8.0)
+                    : MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03)
+                pin = c
+                region = MKCoordinateRegion(center: c, span: span)
+                results = []
+                searching = false
+                return
+            }
+
+            // geocode 失败则退回 MKLocalSearch，且不设 region 视野限定，让系统全局搜。
+            let req = MKLocalSearch.Request()
+            req.naturalLanguageQuery = q
+            MKLocalSearch(request: req).start { resp, _ in
+                searching = false
+                results = resp?.mapItems ?? []
+                if let first = results.first {
+                    let c = first.placemark.coordinate
+                    region = MKCoordinateRegion(center: c,
+                        span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03))
+                }
             }
         }
     }
