@@ -241,6 +241,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Spacer()
+                        Button {
+                            packSelectedNow()
+                        } label: {
+                            Text("打包")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(selectedFolders.isEmpty)
                         Button(role: .destructive) {
                             deleteSelectedNow()
                         } label: {
@@ -590,6 +597,72 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         selectedFolders.removeAll()
         selectionMode = false
         sharedModel.objectWillChange.send()
+    }
+
+    // MARK: - 列表内勾选批量打包（每个容器一个独立 zip，再合成一个外层大 zip）
+    // 只打包 /Documents 下白名单三样：mmkv / *.mmkv、moment.extra.*、txt_statistics.db，
+    // 其他一概不要。每个选中卡片的「当前容器」出一个独立 zip，外层 zip 存到
+    // 「文件 App → 我的 iPhone → 云连 → 账号备份」，电脑解压外层后得到各卡片的 zip。
+    func packSelectedNow() {
+        let apps = sharedModel.apps.filter { selectedFolders.contains(appSelectionID($0)) }
+        var dirs: [String] = []
+        var labels: [String] = []
+
+        for app in apps {
+            guard let c = app.uiSelectedContainer else { continue }
+            let srcDir = c.containerURL.path
+            guard FileManager.default.fileExists(atPath: srcDir) else { continue }
+
+            let rawName = app.appInfo.displayName() ?? app.displayName
+            let appName = rawName.replacingOccurrences(of: "/", with: "_")
+            let cName = c.name.replacingOccurrences(of: "/", with: "_")
+            dirs.append(srcDir)
+            labels.append("\(appName)-\(cName)")
+        }
+
+        guard !dirs.isEmpty else {
+            errorInfo = "没有可打包的容器（选中的卡片可能还没有创建数据容器）"
+            errorShow = true
+            return
+        }
+
+        let outDir = LCPath.docPath.appendingPathComponent("账号备份")
+        do {
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        } catch {
+            errorInfo = "无法创建备份目录：\(error.localizedDescription)"
+            errorShow = true
+            return
+        }
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyyMMdd-HHmmss"
+        let outer = outDir.appendingPathComponent("批量备份-\(df.string(from: Date())).zip")
+
+        let r = LCZipBatchContainers(dirs, labels, outer.path)
+        guard r == 0 else {
+            errorInfo = r == 4 ? "参数异常" : (r == 2 ? "有容器 Documents 目录不存在" : "打包失败（错误码 \(r)）")
+            errorShow = true
+            return
+        }
+
+        let attrs = try? FileManager.default.attributesOfItem(atPath: outer.path)
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let msg = "\(outer.lastPathComponent)\n共 \(dirs.count) 个卡片，\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))\n\n位置：文件 App → 我的 iPhone → 云连 → 账号备份"
+        let sheet = UIAlertController(title: "批量打包完成", message: msg, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "分享 / 存到文件", style: .default) { _ in
+            let ac = UIActivityViewController(activityItems: [outer], applicationActivities: nil)
+            ac.popoverPresentationController?.sourceView = UIApplication.shared.windows.first?.rootViewController?.view
+            UIApplication.shared.windows.first?.rootViewController?.present(ac, animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: "好", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = UIApplication.shared.windows.first?.rootViewController?.view
+        }
+        UIApplication.shared.windows.first?.rootViewController?.present(sheet, animated: true)
+
+        selectedFolders.removeAll()
+        selectionMode = false
     }
 
     var batchDeleteView: some View {
