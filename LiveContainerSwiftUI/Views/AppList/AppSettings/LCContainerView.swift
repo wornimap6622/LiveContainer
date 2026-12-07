@@ -441,6 +441,81 @@ struct LCContainerView : View {
 // MARK: - 定位选点（地图搜索 + 长按选点）
 import MapKit
 
+// 内置「国家/地区中文名 → 坐标」表：CLGeocoder 在国内网络对「泰国/日本/韩国」
+// 这类中文简称常解析失败或返回国内结果，直接查表跳坐标，零网络依赖、零误判。
+// 坐标为国家/地区中心（首都或地理中心）。
+private struct LCCountryLoc { let aliases: [String]; let lat: Double; let lon: Double }
+private let LCCountryTable: [LCCountryLoc] = [
+    LCCountryLoc(aliases: ["泰国", "泰王国"], lat: 15.8700, lon: 100.9925),
+    LCCountryLoc(aliases: ["日本", "日本国"], lat: 36.2048, lon: 138.2529),
+    LCCountryLoc(aliases: ["韩国", "南韩", "大韩民国", "南朝鲜"], lat: 35.9078, lon: 127.7669),
+    LCCountryLoc(aliases: ["蒙古国", "蒙古", "外蒙古"], lat: 46.8625, lon: 103.8467),
+    LCCountryLoc(aliases: ["朝鲜", "北朝鲜", "北韩", "朝鲜民主主义人民共和国"], lat: 40.3399, lon: 127.5101),
+    LCCountryLoc(aliases: ["中国", "中华人民共和国", "大陆"], lat: 35.8617, lon: 104.1954),
+    LCCountryLoc(aliases: ["美国", "美利坚合众国", "美帝"], lat: 37.0902, lon: -95.7129),
+    LCCountryLoc(aliases: ["英国", "联合王国", "大不列颠"], lat: 55.3781, lon: -3.4360),
+    LCCountryLoc(aliases: ["法国", "法兰西"], lat: 46.2276, lon: 2.2137),
+    LCCountryLoc(aliases: ["德国", "德意志"], lat: 51.1657, lon: 10.4515),
+    LCCountryLoc(aliases: ["俄罗斯", "俄国", "俄罗斯联邦"], lat: 61.5240, lon: 105.3188),
+    LCCountryLoc(aliases: ["印度", "印度共和国"], lat: 20.5937, lon: 78.9629),
+    LCCountryLoc(aliases: ["新加坡", "狮城"], lat: 1.3521, lon: 103.8198),
+    LCCountryLoc(aliases: ["马来西亚", "大马"], lat: 4.2105, lon: 101.9758),
+    LCCountryLoc(aliases: ["越南", "越南社会主义共和国"], lat: 14.0583, lon: 108.2772),
+    LCCountryLoc(aliases: ["柬埔寨", "柬埔寨王国"], lat: 12.5657, lon: 104.9910),
+    LCCountryLoc(aliases: ["老挝", "寮国", "老挝人民民主共和国"], lat: 19.8563, lon: 102.4955),
+    LCCountryLoc(aliases: ["缅甸", "缅甸联邦"], lat: 21.9162, lon: 95.9560),
+    LCCountryLoc(aliases: ["菲律宾", "菲律宾共和国"], lat: 12.8797, lon: 121.7740),
+    LCCountryLoc(aliases: ["印度尼西亚", "印尼"], lat: -0.7893, lon: 113.9213),
+    LCCountryLoc(aliases: ["澳大利亚", "澳洲"], lat: -25.2744, lon: 133.7751),
+    LCCountryLoc(aliases: ["加拿大", "加拿大联邦"], lat: 56.1304, lon: -106.3468),
+    LCCountryLoc(aliases: ["巴西", "巴西联邦共和国"], lat: -14.2350, lon: -51.9253),
+    LCCountryLoc(aliases: ["阿联酋", "阿拉伯联合酋长国"], lat: 23.4241, lon: 53.8478),
+    LCCountryLoc(aliases: ["土耳其", "土耳其共和国"], lat: 38.9637, lon: 35.2433),
+    LCCountryLoc(aliases: ["意大利", "意大利共和国"], lat: 41.8719, lon: 12.5674),
+    LCCountryLoc(aliases: ["西班牙", "西班牙王国"], lat: 40.4637, lon: -3.7492),
+    LCCountryLoc(aliases: ["荷兰", "荷兰王国"], lat: 52.1326, lon: 5.2913),
+    LCCountryLoc(aliases: ["瑞士", "瑞士联邦"], lat: 46.8182, lon: 8.2275),
+    LCCountryLoc(aliases: ["墨西哥", "墨西哥合众国"], lat: 23.6345, lon: -102.5528),
+    LCCountryLoc(aliases: ["南非", "南非共和国"], lat: -30.5595, lon: 22.9375),
+    LCCountryLoc(aliases: ["埃及", "阿拉伯埃及共和国"], lat: 26.8206, lon: 30.8025),
+    LCCountryLoc(aliases: ["沙特", "沙特阿拉伯", "沙特阿拉伯王国"], lat: 23.8859, lon: 45.0792),
+    LCCountryLoc(aliases: ["伊朗", "伊朗伊斯兰共和国"], lat: 32.4279, lon: 53.6880),
+    LCCountryLoc(aliases: ["伊拉克", "伊拉克共和国"], lat: 33.2232, lon: 43.6793),
+    LCCountryLoc(aliases: ["巴基斯坦", "巴基斯坦伊斯兰共和国"], lat: 30.3753, lon: 69.3451),
+    LCCountryLoc(aliases: ["孟加拉", "孟加拉国"], lat: 23.6850, lon: 90.3563),
+    LCCountryLoc(aliases: ["尼泊尔", "尼泊尔联邦民主共和国"], lat: 28.3949, lon: 84.1240),
+    LCCountryLoc(aliases: ["斯里兰卡", "斯里兰卡民主社会主义共和国"], lat: 7.8731, lon: 80.7718),
+    LCCountryLoc(aliases: ["乌克兰", "乌克兰共和国"], lat: 48.3794, lon: 31.1656),
+    LCCountryLoc(aliases: ["波兰", "波兰共和国"], lat: 51.9194, lon: 19.1451),
+    LCCountryLoc(aliases: ["瑞典", "瑞典王国"], lat: 60.1282, lon: 18.6435),
+    LCCountryLoc(aliases: ["挪威", "挪威王国"], lat: 60.4720, lon: 8.4689),
+    LCCountryLoc(aliases: ["丹麦", "丹麦王国"], lat: 56.2639, lon: 9.5018),
+    LCCountryLoc(aliases: ["芬兰", "芬兰共和国"], lat: 61.9241, lon: 25.7482),
+    LCCountryLoc(aliases: ["希腊", "希腊共和国"], lat: 39.0742, lon: 21.8243),
+    LCCountryLoc(aliases: ["葡萄牙", "葡萄牙共和国"], lat: 39.3999, lon: -8.2245),
+    LCCountryLoc(aliases: ["比利时", "比利时王国"], lat: 50.5039, lon: 4.4699),
+    LCCountryLoc(aliases: ["奥地利", "奥地利共和国"], lat: 47.5162, lon: 14.5501),
+    LCCountryLoc(aliases: ["捷克", "捷克共和国"], lat: 49.8175, lon: 15.4730),
+    LCCountryLoc(aliases: ["匈牙利", "匈牙利共和国"], lat: 47.1625, lon: 19.5033),
+    LCCountryLoc(aliases: ["以色列", "以色列国"], lat: 31.0461, lon: 34.8516),
+    LCCountryLoc(aliases: ["哈萨克斯坦", "哈萨克"], lat: 48.0196, lon: 66.9237),
+    LCCountryLoc(aliases: ["阿根廷", "阿根廷共和国"], lat: -38.4161, lon: -63.6167),
+    LCCountryLoc(aliases: ["智利", "智利共和国"], lat: -35.6751, lon: -71.5430),
+]
+
+private func LCFindCountry(_ q: String) -> LCCountryLoc? {
+    let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !t.isEmpty else { return nil }
+    // 精确匹配优先，其次前缀匹配（如「泰国曼谷」→ 泰国）
+    for c in LCCountryTable {
+        if c.aliases.contains(t) { return c }
+    }
+    for c in LCCountryTable {
+        if c.aliases.contains(where: { t.hasPrefix($0) }) { return c }
+    }
+    return nil
+}
+
 struct LCLocationPickerView: View {
     @Binding var latitude: Double
     @Binding var longitude: Double
@@ -559,8 +634,18 @@ struct LCLocationPickerView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { searching = false; return }
 
-        // 先地理编码：把「泰国 / 曼谷 / 巴黎」这类国家·地区·城市名直接解析成坐标，
-        // 避免 MKLocalSearch 被当前视野 region 带偏、命中国内同名餐厅。
+        // 1) 内置国家表精确/前缀匹配：命中直接跳坐标，绕开 CLGeocoder 对中文
+        //    国家简称解析不稳定、命中国内同名地点的问题（泰国/日本/韩国/蒙古国等）。
+        if let c = LCFindCountry(q) {
+            pin = CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon)
+            region = MKCoordinateRegion(center: pin,
+                span: MKCoordinateSpan(latitudeDelta: 8.0, longitudeDelta: 8.0))
+            results = []
+            searching = false
+            return
+        }
+
+        // 2) 地理编码兜底：把「曼谷 / 巴黎 / 东京」这类城市名直接解析成坐标。
         CLGeocoder().geocodeAddressString(q) { [self] placemarks, geErr in
             if let p = placemarks?.first, let c = p.location?.coordinate {
                 // 国家/地区/城市级别：放大到行政区级别视野
