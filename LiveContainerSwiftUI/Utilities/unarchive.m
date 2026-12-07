@@ -265,3 +265,103 @@ int LCZipCoreAccountData(NSString *containerDir, NSString *zipPath) {
     archive_write_free(a);
     return 0;
 }
+
+// 2026-12-07 批量打包：单容器只收 /Documents 下白名单三样。
+// 复用 LCIsWantedDocItem 的判定，但把范围从「Documents 整目录」收窄到
+// 仅 mmkv / *.mmkv / moment.extra.* / txt_statistics.db，其他一概不要。
+int LCZipDocWhitelist(NSString *containerDir, NSString *zipPath) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *docsRoot = [containerDir stringByAppendingPathComponent:@"Documents"];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:docsRoot isDirectory:&isDir] || !isDir) return 2;
+
+    struct archive *a = archive_write_new();
+    if (!a) return 3;
+    archive_write_set_format_zip(a);
+    archive_write_set_options(a, "zip:compression=deflate");
+    if (archive_write_open_filename(a, zipPath.fileSystemRepresentation) != ARCHIVE_OK) {
+        archive_write_free(a);
+        return 3;
+    }
+
+    // 只收 Documents 下白名单三样（走 LCZipAddDocs 的同一判定）
+    LCZipAddDocs(a, docsRoot);
+
+    archive_write_close(a);
+    archive_write_free(a);
+    return 0;
+}
+
+// 2026-12-07 批量打包：多个容器 → 各打一个内层 zip → 合成外层大 zip。
+int LCZipBatchContainers(NSArray<NSString *> *containerDirs,
+                         NSArray<NSString *> *labels,
+                         NSString *outerZipPath) {
+    if (containerDirs.count != labels.count || containerDirs.count == 0) return 4;
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *tmpRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"lcbatch_%@", [NSUUID UUID].UUIDString]];
+    [fm createDirectoryAtPath:tmpRoot withIntermediateDirectories:YES attributes:nil error:nil];
+
+    // 1) 每个容器先打一个内层 zip 到临时目录
+    NSMutableArray<NSString *> *innerPaths = [NSMutableArray array];
+    for (NSUInteger i = 0; i < containerDirs.count; i++) {
+        NSString *dir = containerDirs[i];
+        NSString *label = labels[i];
+        NSString *safe = [label stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+        NSString *inner = [tmpRoot stringByAppendingPathComponent:
+                           [NSString stringWithFormat:@"%@.zip", safe]];
+        int r = LCZipDocWhitelist(dir, inner);
+        if (r != 0) {
+            [fm removeItemAtPath:tmpRoot error:nil];
+            return r;
+        }
+        [innerPaths addObject:inner];
+    }
+
+    // 2) 把所有内层 zip 作为条目写进外层 zip
+    struct archive *a = archive_write_new();
+    if (!a) { [fm removeItemAtPath:tmpRoot error:nil]; return 3; }
+    archive_write_set_format_zip(a);
+    archive_write_set_options(a, "zip:compression=deflate");
+    if (archive_write_open_filename(a, outerZipPath.fileSystemRepresentation) != ARCHIVE_OK) {
+        archive_write_free(a);
+        [fm removeItemAtPath:tmpRoot error:nil];
+        return 3;
+    }
+
+    for (NSUInteger i = 0; i < innerPaths.count; i++) {
+        // 内层 zip 已经是压缩文件，直接按存储(store)写入外层，避免二次压缩无意义
+        NSString *inner = innerPaths[i];
+        NSString *entryName = [inner lastPathComponent];
+        NSDictionary *attr = [fm attributesOfItemAtPath:inner error:nil];
+        if (!attr) continue;
+
+        struct archive_entry *e = archive_entry_new();
+        if (!e) continue;
+        archive_entry_set_pathname(e, entryName.fileSystemRepresentation);
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_perm(e, 0644);
+        NSDate *m = attr[NSFileModificationDate] ?: [NSDate date];
+        archive_entry_set_mtime(e, (time_t)m.timeIntervalSince1970, 0);
+        archive_entry_set_size(e, (la_int64_t)[attr[NSFileSize] unsignedLongLongValue]);
+
+        if (archive_write_header(a, e) == ARCHIVE_OK) {
+            FILE *f = fopen(inner.fileSystemRepresentation, "rb");
+            if (f) {
+                char buf[65536];
+                size_t n = 0;
+                while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+                    if (archive_write_data(a, buf, n) < 0) break;
+                }
+                fclose(f);
+            }
+        }
+        archive_entry_free(e);
+    }
+
+    archive_write_close(a);
+    archive_write_free(a);
+    [fm removeItemAtPath:tmpRoot error:nil];
+    return 0;
+}
