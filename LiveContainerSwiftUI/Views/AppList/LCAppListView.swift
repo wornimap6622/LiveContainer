@@ -607,17 +607,33 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         let apps = sharedModel.apps.filter { selectedFolders.contains(appSelectionID($0)) }
         var dirs: [String] = []
         var labels: [String] = []
+        var skippedNames: [String] = []
 
         for app in apps {
-            guard let c = app.uiSelectedContainer else { continue }
+            // uiSelectedContainer 可能为 nil（新建号还没启动过、dataUUID 未写）。
+            // 此时回退到第一个容器，而不是静默跳过，否则会漏打包。
+            guard let c = app.uiSelectedContainer ?? app.uiContainers.first else {
+                skippedNames.append(app.appInfo.displayName() ?? app.displayName)
+                continue
+            }
             let srcDir = c.containerURL.path
-            guard FileManager.default.fileExists(atPath: srcDir) else { continue }
+            guard FileManager.default.fileExists(atPath: srcDir) else {
+                skippedNames.append(app.appInfo.displayName() ?? app.displayName)
+                continue
+            }
 
             let rawName = app.appInfo.displayName() ?? app.displayName
             let appName = rawName.replacingOccurrences(of: "/", with: "_")
             let cName = c.name.replacingOccurrences(of: "/", with: "_")
+            // 同名卡片（app 名 + 容器名都相同）会互相覆盖，追加容器创建时间后缀区分
+            let dfc = DateFormatter()
+            dfc.dateFormat = "yyyyMMdd-HHmmss"
+            var suffix = ""
+            if let cd = (try? FileManager.default.attributesOfItem(atPath: srcDir))?[.creationDate] as? Date {
+                suffix = "_" + dfc.string(from: cd)
+            }
             dirs.append(srcDir)
-            labels.append("\(appName)-\(cName)")
+            labels.append("\(appName)-\(cName)\(suffix)")
         }
 
         guard !dirs.isEmpty else {
@@ -648,7 +664,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
         let attrs = try? FileManager.default.attributesOfItem(atPath: outer.path)
         let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-        let msg = "\(outer.lastPathComponent)\n共 \(dirs.count) 个卡片，\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))\n\n位置：文件 App → 我的 iPhone → 云连 → 账号备份"
+        var msg = "\(outer.lastPathComponent)\n成功打包 \(dirs.count) 个卡片，\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))"
+        if !skippedNames.isEmpty {
+            msg += "\n\n⚠️ 跳过 \(skippedNames.count) 个：\(skippedNames.joined(separator: "、"))（无数据容器）"
+        }
+        msg += "\n\n位置：文件 App → 我的 iPhone → 云连 → 账号备份"
         let sheet = UIAlertController(title: "批量打包完成", message: msg, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "分享 / 存到文件", style: .default) { _ in
             let ac = UIActivityViewController(activityItems: [outer], applicationActivities: nil)
